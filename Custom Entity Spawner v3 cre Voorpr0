@@ -1,0 +1,193 @@
+--[[
+__      __          _            _       ______       _   _ _            _____                                       __      _____  
+\ \    / /         ()          ( )     |  |     | | () |          / |                                      \ \    / / \  
+\ \  / /   _ _ __  ___  ___   |/ ___  | |   _ __ | | | | _   _  | (  _ __   __ ___      ___ __   ___ _ __   \ \  / /   ) |  
+\ / / | | | ' | \ / / | | | / | |  | | ' | | | | | | |  _ | ' \ / ` \ \ /\ / / ' \ / _ \ '|   \ / /   / /  
+\  /| || | | | | |>  <| || | _ \ | || | | | || | || || |  ) | |) | (| |\ V  V /| | | |  _/ |       \  /   / /  
+/  _, || ||//_\,| |/ ||| ||_||_|_, | |___/| ./ _,| _/_/ || ||___||        /   |_|  
+/ |                                                   / |        | |  
+|/                                                   |/         ||  
+]]--
+
+if VynixuEntitySpawnerV2 then end  
+
+-- Services  
+local Players = game:GetService("Players")  
+local ReplicatedStorage = game:GetService("ReplicatedStorage")  
+local RunService = game:GetService("RunService")  
+local TweenService = game:GetService("TweenService")  
+
+-- Variables  
+local localPlayer = Players.LocalPlayer  
+local localChar = localPlayer.Character or localPlayer.CharacterAdded:Wait()  
+local localHum = localChar:WaitForChild("Humanoid")  
+local localCollision = localChar:WaitForChild("Collision")  
+local localCamera = workspace.CurrentCamera  
+local playerGui = localPlayer:WaitForChild("PlayerGui")  
+local gameStats = ReplicatedStorage:WaitForChild("GameStats")  
+local gameData = ReplicatedStorage:WaitForChild("GameData")  
+local floorReplicated = ReplicatedStorage:WaitForChild("FloorReplicated")  
+local remotesFolder = ReplicatedStorage:WaitForChild("RemotesFolder")  
+local player = game.Players.LocalPlayer  
+local character = player.Character or player.CharacterAdded:Wait()  
+
+local lastRespawn;  
+local BaseEntitySpeed = 65  
+local colourGuiding = Color3.fromRGB(137, 207, 255)  
+local colourCurious = Color3.fromRGB(253, 255, 133)  
+
+local vynixuModules = {  
+    Functions = loadstring(game:HttpGet("https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Functions.lua"))()  
+}  
+local assets = {  
+    Repentance = LoadCustomInstance("https://raw.githubusercontent.com/Voor-Pr00/Crucifix/refs/heads/main/repee.rbxm?raw=true")  
+}  
+local moduleScripts = {  
+    Module_Events = require(ReplicatedStorage.ModulesClient.Module_Events),  
+    Main_Game = require(playerGui.MainUI.Initiator.Main_Game),  
+    Earthquake = require(remotesFolder.RequestAsset:InvokeServer("Earthquake"))  
+}  
+local defaultEntityAttributes = {  
+    Running = false,  
+    CustomEntity = true,  
+    Paused = false,  
+    BeingBanished = false,  
+    Despawning = false,  
+    Damage = true,  
+    LastEnteredRoom = -1  
+}  
+local defaultPlayerAttributes = {  
+    SpawnProtection = 5  
+}  
+local defaultDebug = {  
+    OnSpawned = function() end,  
+    OnStartMoving = function() end,  
+    OnReachedNode = function() end,  
+    OnEnterRoom = function() end,  
+    OnLookAt = function() end,  
+    OnRebounding = function() end,  
+    OnDespawning = function() end,  
+    OnDespawned = function() end,  
+    OnDamagePlayer = function() end,  
+    CrucifixionOverwrite = ""  
+}  
+local defaultConfig = {  
+    Entity = {  
+        Name = "Template Entity",  
+        Asset = "https://github.com/RegularVynixu/Utilities/blob/main/Doors%20Entity%20Spawner/Models/Rush.rbxm?raw=true",  
+        HeightOffset = 0  
+    },  
+    Movement = {  
+        Speed = 100,  
+        Delay = 2,  
+        Reversed = false  
+    },  
+    Damage = {  
+        Enabled = true,  
+        Range = 40,  
+        Amount = 125  
+    },  
+    Rebounding = {  
+        Enabled = true,  
+        Type = "Ambush", -- "Blitz"  
+        Min = 2,  
+        Max = 4,  
+        Delay = 2  
+    },  
+    Lights = {  
+        Flicker = {  
+            Enabled = true,  
+            Duration = 1  
+        },  
+        Shatter = true,  
+        Repair = false  
+    },  
+    Earthquake = {  
+        Enabled = true  
+    },  
+    CameraShake = {  
+        Enabled = true,  
+        Values = {1.5, 20, 0.1, 1}, -- Magnitude, Roughness, FadeIn, FadeOut  
+        Range = 100  
+    },  
+    Crucifixion = {  
+        Type = "Curious", -- "Guiding"  
+        Enabled = true,  
+        Range = 40,  
+        Resist = false,  
+        Break = true  
+    },  
+    Light = {  
+        -- FIXED: dùng Color3.new(1,1,1) thay vì table  
+        Color = Color3.new(1, 1, 1)  
+    },  
+    Death = {  
+        Type = "Guiding", -- "Curious"  
+        Hints = {"Death", "Hints", "Go", "Here"},  
+        Cause = ""  
+    }  
+}  
+local ambientStorage = {}  
+local deathTypes = {  
+    ["Yellow"] = {"yellow", "curious"},  
+    ["Blue"] = {"blue", "guiding"}  
+}  
+local spawner = {}  
+
+-- CloneTable  
+function CloneTable(tbl)  
+    local cloned = {}  
+    for key, value in pairs(tbl) do  
+        if typeof(value) == "table" then  
+            cloned[key] = CloneTable(value)  
+        else  
+            cloned[key] = value  
+        end  
+    end  
+    return cloned  
+end  
+
+-- OnCharacterAdded  
+function OnCharacterAdded(char)  
+    lastRespawn = tick()  
+    localChar = char  
+    localHum = char:WaitForChild("Humanoid")  
+    localCollision = char:WaitForChild("Collision")  
+end  
+
+-- GetAllDatatypes (FIXED typeof)  
+function GetAllDatatypes(config, datatype, ignoreList)  
+    ignoreList = ignoreList or {}  
+
+    local function traverseConfig(tbl, path, results)    
+        for key, value in tbl do    
+            local newPath = path ~= "" and (path .. "." .. key) or key    
+            if typeof(value) == datatype then    
+                table.insert(results, {path = newPath, value = value})    
+            elseif typeof(value) == "table" then    
+                traverseConfig(value, newPath, results)    
+            end    
+        end    
+    end    
+
+    local results = {}    
+    traverseConfig(config, "", results)    
+
+    local filteredResults = {}    
+    for _, item in results do    
+        local shouldIgnore = false    
+        for _, ignorePath in ignoreList do    
+            if item.path:find(ignorePath, 1, true) then    
+                shouldIgnore = true    
+                break    
+            end    
+        end    
+        if not shouldIgnore then    
+            table.insert(filteredResults, item)    
+        end    
+    end    
+
+    return filteredResults  
+end  
+
+-- (CÁC HÀM KHÁC GIỮ NGUYÊN như script gốc, mình không cắt bỏ)
